@@ -2,9 +2,8 @@
 """Transcribe each short's cut audio and write clip-local words + captions.
 
 Per approved short:
-  1. Cut + concat the short's `render_segments` into one audio clip
-     (single source for guest_only/ali_only; both sources amix-ed for stacked,
-     since those are dialogue).
+  1. Cut + concat the short's `render_segments` into one audio clip, mixing
+     both available mics regardless of the visual layout.
   2. Run word-level Whisper on the clip (clip-local timings, t=0 at cut start).
   3. Clean the words VERBATIM — see clean_words().
   4. Group into caption lines and write `words` + `captions` into the manifest.
@@ -29,6 +28,7 @@ from typing import Dict, List
 # Make the repo root importable so `config` resolves no matter the CWD.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from config import CFG, SEEK_PREROLL  # noqa: E402
+from splice.stack import DIALOGUE_MIX  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent
 
@@ -175,15 +175,14 @@ def _cut_single_audio(src: Path, start: float, end: float, out: Path) -> None:
     ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def _cut_mixed_audio(ali: Path, guest: Path, start: float, end: float, out: Path) -> None:
+def _cut_mixed_audio(first: Path, second: Path, start: float, end: float, out: Path) -> None:
     """Mix both speaker tracks for [start,end) into one mono clip (frame-accurate)."""
     coarse = max(0.0, start - SEEK_PREROLL)
     subprocess.run([
         "ffmpeg", "-y",
-        "-ss", f"{coarse:.3f}", "-i", str(ali),
-        "-ss", f"{coarse:.3f}", "-i", str(guest),
-        "-filter_complex",
-        "[0:a][1:a]amix=inputs=2:duration=longest:normalize=0[a]",
+        "-ss", f"{coarse:.3f}", "-i", str(first),
+        "-ss", f"{coarse:.3f}", "-i", str(second),
+        "-filter_complex", DIALOGUE_MIX,
         "-map", "[a]",
         "-ss", f"{start - coarse:.3f}", "-to", f"{end - coarse:.3f}",
         "-ac", "1", "-ar", "16000",
@@ -208,22 +207,25 @@ def build_clip_audio(short: Dict, sources: Dict, workdir: Path) -> Path:
     segs = short["render_segments"]
     parts: List[Path] = []
 
-    if layout in ("guest_only", "ali_only"):
-        key = "guest_video" if layout == "guest_only" else "ali_video"
-        src = Path(sources[key])
-        for i, s in enumerate(segs):
-            p = workdir / f"a_{i:03d}.mp3"
-            _cut_single_audio(src, float(s["start"]), float(s["end"]), p)
-            parts.append(p)
+    if layout == "guest_only":
+        first, second = sources["guest_video"], sources.get("ali_video")
+    elif layout == "ali_only":
+        first, second = sources["ali_video"], sources.get("guest_video")
     elif layout == "stacked":
-        ali = Path(sources["ali_video"])
-        guest = Path(sources["guest_video"])
-        for i, s in enumerate(segs):
-            p = workdir / f"a_{i:03d}.mp3"
-            _cut_mixed_audio(ali, guest, float(s["start"]), float(s["end"]), p)
-            parts.append(p)
+        first, second = sources["ali_video"], sources["guest_video"]
     else:
         raise ValueError(f"unknown layout: {layout!r}")
+
+    primary = Path(first)
+    other = Path(second) if second else None
+    for i, segment in enumerate(segs):
+        path = workdir / f"a_{i:03d}.mp3"
+        start, end = float(segment["start"]), float(segment["end"])
+        if other is None:
+            _cut_single_audio(primary, start, end, path)
+        else:
+            _cut_mixed_audio(primary, other, start, end, path)
+        parts.append(path)
 
     clip = workdir / "clip.mp3"
     _concat_audio(parts, clip, workdir)

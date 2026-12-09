@@ -7,8 +7,8 @@ burned-in captions.
     python render_short.py <manifest.json> <output_dir>
 
 Per short:
-  - single (guest_only / ali_only): cut each render_segment with audio, concat,
-    face-track reframe to 9:16, caption in the lower third.
+  - single (guest_only / ali_only): cut one camera with both available mics,
+    concat, face-track reframe to 9:16, caption in the lower third.
   - stacked: build a two-up (host top / guest bottom) frame per render_segment,
     concat, caption with a layout-timeline so captions center on the divider.
 
@@ -88,11 +88,18 @@ def render_short(short: Dict, sources: Dict, output_dir: Path) -> Path:
         render_segments = short["render_segments"]
 
         if layout in ("guest_only", "ali_only"):
-            src_key = "guest_video" if layout == "guest_only" else "ali_video"
-            src = Path(sources[src_key])
+            if layout == "guest_only":
+                video, other = sources["guest_video"], sources.get("ali_video")
+            else:
+                video, other = sources["ali_video"], sources.get("guest_video")
+            src = Path(video)
+            other_audio = Path(other) if other else None
             for i, rseg in enumerate(render_segments):
                 seg_out = workdir / f"seg_{i:03d}.mp4"
-                cut_single(src, float(rseg["start"]), float(rseg["end"]), seg_out)
+                cut_single(
+                    src, float(rseg["start"]), float(rseg["end"]), seg_out,
+                    other_audio=other_audio,
+                )
                 seg_parts.append(seg_out)
 
             base = workdir / "base.mp4"

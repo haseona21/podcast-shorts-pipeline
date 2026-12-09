@@ -55,10 +55,10 @@ Layout is derived from the `Visual plan:` line: `<guest>-only` / `… only …` 
 
 ### Step 2 — `caption/transcribe.py` (manifest → words + captions)
 
-For each short: cuts + concats its `render_segments` into one audio clip
-(`guest_video` for `guest_only`; the **mixed** Ali+guest tracks via `amix` for
-`stacked`, since those are dialogue), runs word-level Whisper on the clip,
-then writes clip-local `words` + `captions` back into the manifest in place.
+For each short, cuts and concatenates its `render_segments`, mixes both mics
+when both are supplied, then runs word-level Whisper. It writes clip-local
+`words` and `captions` back into the manifest. Pass both source videos for
+conversations, including shorts framed on one speaker.
 
 **Captions are VERBATIM** — transcribe everything actually said, including
 dillydallying (filler words, hesitations, false starts, repeated words,
@@ -108,10 +108,10 @@ never be committed.
 
 ### Layouts
 
-- **single** (`guest_only` / `ali_only`): each `render_segment` is cut WITH
-  audio (`-c:v libx264 -crf 18 -c:a aac -ar 48000`) from the relevant source
-  (`guest_video` for `guest_only`, `ali_video` for `ali_only`), concatenated in
-  order, face-tracked-reframed to 9:16 via `splice/reframe.py`, then captioned in
+- **single** (`guest_only` / `ali_only`): each `render_segment` uses one camera
+  (`guest_video` or `ali_video`) and both available mics. The segments are
+  concatenated in order, reframed with face tracking to 9:16 via
+  `splice/reframe.py`, then captioned in
   the **default lower-third** position (`POSITION_Y_PERCENT 0.71`).
 - **stacked** (two-up, Ali top / guest bottom): each `render_segment` pairs both
   sources at the same timecode. Each 16:9 source is **center-cropped to

@@ -3,7 +3,7 @@
 
 This module owns the low-level clip surgery used by render_short.py:
 
-  - cut_single:  cut [start, end) from one source WITH audio (sample-accurate).
+  - cut_single:  cut [start, end) from one video and mix available dialogue audio.
   - cut_stacked: build one two-up (Ali top / guest bottom) segment — each 16:9
                  source center-cropped to STACK_CROP_W x STACK_CROP_H (a
                  zoomed-out, undistorted window that keeps the speaker
@@ -31,6 +31,7 @@ _R = CFG.render
 
 # x264 quality factor for cut/stack re-encodes (env-driven; default 18).
 CRF = str(_R.crf)
+DIALOGUE_MIX = "[0:a][1:a]amix=inputs=2:duration=longest:normalize=0[a]"
 
 # Stacked two-up geometry (all env-driven; defaults reproduce the winning look).
 # Each 16:9 source is center-cropped to STACK_CROP_W x STACK_CROP_H (a zoomed-out,
@@ -40,7 +41,7 @@ STACKED_FILTER = (
     "[0:v]crop={cw}:{ch}:(iw-{cw})/2:0,scale={pw}:{ph},setsar=1,fps={fps}[t];"
     "[1:v]crop={cw}:{ch}:(iw-{cw})/2:0,scale={pw}:{ph},setsar=1,fps={fps}[b];"
     "[t][b]vstack=inputs=2,format=yuv420p[v];"
-    "[0:a][1:a]amix=inputs=2:duration=longest:normalize=0[a]"
+    + DIALOGUE_MIX
 ).format(
     cw=_R.stack_crop_w, ch=_R.stack_crop_h,
     pw=_R.pane_w, ph=_R.pane_h, fps=_R.fps,
@@ -68,17 +69,24 @@ def concat(parts: List[Path], out: Path, workdir: Path) -> None:
     ])
 
 
-def cut_single(src: Path, start: float, end: float, out: Path) -> None:
-    """Cut [start, end) from a single source WITH audio (frame-accurate).
+def cut_single(
+    src: Path, start: float, end: float, out: Path, *, other_audio: Path | None = None,
+) -> None:
+    """Cut one camera and preserve dialogue from both sources when available.
 
     Two-stage seek: fast keyframe seek to SEEK_PREROLL before start (input -ss),
     then decode-then-seek the remainder (output -ss/-to) for an exact start
     without decoding the whole preceding source. Mirrors caption/transcribe.py.
     """
     coarse = max(0.0, start - SEEK_PREROLL)
+    inputs = ["-ss", f"{coarse:.3f}", "-i", str(src)]
+    audio_map = []
+    if other_audio is not None:
+        inputs += ["-ss", f"{coarse:.3f}", "-i", str(other_audio)]
+        audio_map = ["-filter_complex", DIALOGUE_MIX, "-map", "0:v:0", "-map", "[a]"]
     _run_quiet([
         "ffmpeg", "-y",
-        "-ss", f"{coarse:.3f}", "-i", str(src),
+        *inputs, *audio_map,
         "-ss", f"{start - coarse:.3f}", "-to", f"{end - coarse:.3f}",
         "-c:v", "libx264", "-crf", CRF, "-c:a", "aac", "-ar", "48000",
         str(out),
