@@ -1,4 +1,5 @@
-"""Unit tests for caption/transcribe.py cleaning + grouping (pure logic)."""
+"""Unit tests for caption cleaning, grouping, and rendering preparation."""
+from caption.burn import dedupe_consecutive_words
 from caption.transcribe import clean_words, group_words
 
 
@@ -23,6 +24,31 @@ def test_verbatim_keeps_fillers_and_repeats():
     texts = [w["word"] for w in out]
     # No filler dropped, no stutter collapse.
     assert texts == ["Well", "like", "I", "I", "think"]
+
+
+def test_burn_keeps_spoken_repeats():
+    segments = [
+        {"words": words(("no,", 0.10, 0.20), ("no,", 0.22, 0.30))},
+        {"words": words(("no.", 0.32, 0.40))},
+    ]
+
+    result = dedupe_consecutive_words(segments)
+
+    assert [w["start"] for segment in result for w in segment["words"]] == [0.10, 0.22, 0.32]
+
+
+def test_burn_merges_overlapping_duplicate_at_segment_boundary():
+    segments = [
+        {"words": words(("well", 0.10, 0.27))},
+        {"words": words(("Well,", 0.11, 0.31), ("well", 0.33, 0.49))},
+    ]
+
+    result = dedupe_consecutive_words(segments)
+
+    assert result == [
+        {"words": words(("well", 0.10, 0.31))},
+        {"words": words(("well", 0.33, 0.49))},
+    ]
 
 
 def test_mistranscription_bigram_supercycle():

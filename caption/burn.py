@@ -89,30 +89,30 @@ def make_highlight_box(size, color, radius_frac=BOX_RADIUS):
 def dedupe_consecutive_words(segments):
     """Remove consecutive duplicate words caused by Whisper chunk overlap.
 
-    Drop word N+1 when it matches N's normalized text AND either (a) starts
-    within 0.5s of N's end, or (b) overlaps N in time. Applied across segment
-    boundaries.
+    Only merge matching words from different segments whose time ranges
+    overlap. Keep genuine repetitions as separate captions.
     """
     import re
     def norm(s):
         return re.sub(r"[^a-z0-9']", "", s.lower())
 
     prev_w = None
-    for seg in segments:
+    prev_segment = None
+    for segment_index, seg in enumerate(segments):
         kept = []
         for w in seg.get("words", []):
-            if prev_w is not None:
-                same_text = norm(w["word"]) == norm(prev_w["word"])
-                if same_text and norm(w["word"]):
-                    gap = float(w["start"]) - float(prev_w["end"])
-                    overlaps = float(w["start"]) < float(prev_w["end"])
-                    if overlaps or gap <= 0.5:
-                        # Skip duplicate (merge into prev by extending end if later)
-                        if float(w["end"]) > float(prev_w["end"]):
-                            prev_w["end"] = w["end"]
-                        continue
+            if prev_w is not None and prev_segment != segment_index:
+                word = norm(w["word"])
+                overlaps = max(float(w["start"]), float(prev_w["start"])) < min(
+                    float(w["end"]), float(prev_w["end"])
+                )
+                if overlaps and word and word == norm(prev_w["word"]):
+                    if float(w["end"]) > float(prev_w["end"]):
+                        prev_w["end"] = w["end"]
+                    continue
             kept.append(w)
             prev_w = w
+            prev_segment = segment_index
         seg["words"] = kept
     return [s for s in segments if s.get("words")]
 
